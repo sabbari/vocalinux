@@ -74,6 +74,14 @@ class TestParseArguments(unittest.TestCase):
             args = parse_arguments()
             assert args.engine == "whisper_cpp"
 
+    def test_parse_args_openai_api_engine_argument(self):
+        """Test parsing with OpenAI API engine argument."""
+        with patch.object(sys, "argv", ["vocalinux", "--engine", "openai_api"]):
+            from vocalinux.main import parse_arguments
+
+            args = parse_arguments()
+            assert args.engine == "openai_api"
+
     def test_parse_args_wayland_flag(self):
         """Test parsing with wayland flag."""
         with patch.object(sys, "argv", ["vocalinux", "--wayland"]):

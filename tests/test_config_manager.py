@@ -155,7 +155,9 @@ class TestConfigManager(unittest.TestCase):
         # Also test the get method works - it should return a valid engine value
         config_manager = ConfigManager()
         value = config_manager.get("speech_recognition", "engine")
-        self.assertIn(value, ["vosk", "whisper", "whisper_cpp"])  # Should be one of valid engines
+        self.assertIn(
+            value, ["vosk", "whisper", "whisper_cpp", "openai_api"]
+        )  # Should be one of valid engines
 
     def test_get_nonexistent_value(self):
         """Test getting a nonexistent configuration value."""
@@ -208,14 +210,19 @@ class TestConfigManager(unittest.TestCase):
         # Test default values
         self.assertEqual(config_manager.get_model_size_for_engine("vosk"), "small")
         self.assertEqual(config_manager.get_model_size_for_engine("whisper"), "tiny")
+        self.assertEqual(
+            config_manager.get_model_size_for_engine("openai_api"), "gpt-4o-mini-transcribe"
+        )
 
         # Set specific model sizes
         config_manager.set_model_size_for_engine("vosk", "medium")
         config_manager.set_model_size_for_engine("whisper", "small")
+        config_manager.set_model_size_for_engine("openai_api", "gpt-4o-transcribe")
 
         # Verify they are returned correctly
         self.assertEqual(config_manager.get_model_size_for_engine("vosk"), "medium")
         self.assertEqual(config_manager.get_model_size_for_engine("whisper"), "small")
+        self.assertEqual(config_manager.get_model_size_for_engine("openai_api"), "gpt-4o-transcribe")
 
     def test_set_model_size_for_engine(self):
         """Test setting model size for a specific engine."""

@@ -71,6 +71,18 @@ ENGINE_MODELS = {
         "medium",
         "large",
     ],  # whisper.cpp models (ggml format)
+    "openai_api": [
+        "gpt-4o-mini-transcribe",
+        "gpt-4o-transcribe",
+        "whisper-1",
+    ],
+}
+
+ENGINE_DISPLAY_NAMES = {
+    "vosk": "Vosk",
+    "whisper": "Whisper",
+    "whisper_cpp": "Whisper.cpp",
+    "openai_api": "OpenAI API",
 }
 
 # Whisper model metadata for display
@@ -82,13 +94,31 @@ WHISPER_MODEL_INFO = {
     "large": {"size_mb": 2900, "desc": "Highest accuracy, slowest", "params": "1550M"},
 }
 
+OPENAI_API_MODEL_INFO = {
+    "gpt-4o-mini-transcribe": {
+        "size_mb": 0,
+        "desc": "Fast remote transcription with lower latency",
+        "params": "Remote API",
+    },
+    "gpt-4o-transcribe": {
+        "size_mb": 0,
+        "desc": "Higher accuracy remote transcription",
+        "params": "Remote API",
+    },
+    "whisper-1": {
+        "size_mb": 0,
+        "desc": "Classic Whisper transcription via OpenAI API",
+        "params": "Remote API",
+    },
+}
+
 
 def get_available_engines():
     """
     Detect which speech recognition engines are available/installed.
     Returns a dictionary of engine_name -> availability (bool).
     """
-    engines = {"vosk": False, "whisper": False, "whisper_cpp": False}
+    engines = {"vosk": False, "whisper": False, "whisper_cpp": False, "openai_api": True}
 
     # Check VOSK
     try:
@@ -116,6 +146,11 @@ def get_available_engines():
 
     logger.debug(f"Available engines: {engines}")
     return engines
+
+
+def _get_engine_display_name(engine: str) -> str:
+    """Get the UI label for a speech engine."""
+    return ENGINE_DISPLAY_NAMES.get(engine, engine.replace("_", " ").title())
 
 
 # Models directory
@@ -1073,6 +1108,18 @@ class SettingsDialog(Gtk.Dialog):
         )
         group.add_row(language_row)
 
+        self.openai_api_key_entry = Gtk.Entry()
+        self.openai_api_key_entry.set_size_request(220, -1)
+        self.openai_api_key_entry.set_visibility(False)
+        self.openai_api_key_entry.set_placeholder_text("sk-...")
+        self.openai_api_key_entry.set_tooltip_text("Stored in ~/.config/vocalinux/config.json")
+        self.openai_api_key_row = PreferenceRow(
+            title="OpenAI API Key",
+            subtitle="Used only for the OpenAI API engine",
+            widget=self.openai_api_key_entry,
+        )
+        group.add_row(self.openai_api_key_row)
+
         self.content_box.pack_start(group, False, False, 0)
 
         # Model info card (shown below the group)
@@ -1122,6 +1169,7 @@ class SettingsDialog(Gtk.Dialog):
         self.engine_combo.connect("changed", self._on_engine_changed)
         self.model_combo.connect("changed", self._on_model_changed)
         self.language_combo.connect("changed", self._on_language_changed)
+        self.openai_api_key_entry.connect("changed", self._on_openai_api_key_changed)
 
     def _build_recognition_section(self):
         """Build the Recognition Settings section."""
@@ -1442,6 +1490,7 @@ class SettingsDialog(Gtk.Dialog):
         self.current_engine = settings["engine"]
         self.language = settings["language"]
         self.current_model_size = settings["model_size"]
+        self.current_openai_api_key = settings.get("openai_api_key", "")
         self.current_vad = settings.get("vad_sensitivity", 3)
         self.current_silence = settings.get("silence_timeout", 2.0)
 
@@ -1468,16 +1517,14 @@ class SettingsDialog(Gtk.Dialog):
 
         for engine in ENGINE_MODELS.keys():
             if available_engines.get(engine, False):
-                capitalized_engine = engine.capitalize()
-                self.engine_combo.append(capitalized_engine, capitalized_engine)
+                self.engine_combo.append(engine, _get_engine_display_name(engine))
                 available_count += 1
 
         if available_count == 0:
             logger.error("No speech recognition engines available!")
             # Still add them so the UI works, but log the error
             for engine in ENGINE_MODELS.keys():
-                capitalized_engine = engine.capitalize()
-                self.engine_combo.append(capitalized_engine, capitalized_engine)
+                self.engine_combo.append(engine, _get_engine_display_name(engine))
         else:
             logger.info(f"Populated {available_count} available engines: {available_engines}")
 
@@ -1492,9 +1539,8 @@ class SettingsDialog(Gtk.Dialog):
                     self.current_engine = engine
                     break
 
-        engine_text = self.current_engine.capitalize()
-        logger.info(f"Setting active engine to: {engine_text}")
-        if not self.engine_combo.set_active_id(engine_text):
+        logger.info(f"Setting active engine to: {self.current_engine}")
+        if not self.engine_combo.set_active_id(self.current_engine):
             logger.warning("Could not set engine by ID, trying by index")
             # Find index of current engine
             model = self.engine_combo.get_model()
@@ -1512,6 +1558,8 @@ class SettingsDialog(Gtk.Dialog):
 
         # Populate language options
         self._populate_language_options()
+        self.openai_api_key_entry.set_text(self.current_openai_api_key)
+        self._update_engine_specific_ui()
         if self.language:
             if not self.language_combo.set_active_id(self.language):
                 logger.warning(f"Language '{self.language}' not found in options, using auto")
@@ -1535,6 +1583,7 @@ class SettingsDialog(Gtk.Dialog):
         engine = sr_settings.get("engine", "vosk")
         language = sr_settings.get("language", "en-us")
         model_size = self.config_manager.get_model_size_for_engine(engine)
+        openai_api_key = sr_settings.get("openai_api_key", "")
         vad_sensitivity = sr_settings.get("vad_sensitivity", 3)
         silence_timeout = sr_settings.get("silence_timeout", 2.0)
 
@@ -1547,6 +1596,7 @@ class SettingsDialog(Gtk.Dialog):
             "engine": engine,
             "language": language,
             "model_size": model_size,
+            "openai_api_key": openai_api_key,
             "vad_sensitivity": vad_sensitivity,
             "silence_timeout": silence_timeout,
         }
@@ -1557,12 +1607,11 @@ class SettingsDialog(Gtk.Dialog):
         try:
             self.model_combo.remove_all()
 
-            engine_text = self.engine_combo.get_active_text()
-            if not engine_text:
+            engine = self.engine_combo.get_active_id()
+            if not engine:
                 logger.warning("No engine selected during model options population")
                 return
 
-            engine = engine_text.lower()
             logger.info(f"Populating model options for engine: {engine}")
 
             saved_model_for_engine = self.config_manager.get_model_size_for_engine(engine)
@@ -1574,6 +1623,8 @@ class SettingsDialog(Gtk.Dialog):
                 recommended_model, _ = _get_recommended_whisper_model()
             elif engine == "whisper_cpp":
                 recommended_model, _ = get_recommended_whispercpp_model()
+            elif engine == "openai_api":
+                recommended_model, _ = ("gpt-4o-mini-transcribe", "lower latency")
             else:
                 recommended_model, _ = _get_recommended_vosk_model()
 
@@ -1588,13 +1639,21 @@ class SettingsDialog(Gtk.Dialog):
                     elif engine == "vosk" and size in VOSK_MODEL_INFO:
                         info = VOSK_MODEL_INFO[size]
                         is_downloaded = _is_vosk_model_downloaded(size, self.language)
+                    elif engine == "openai_api" and size in OPENAI_API_MODEL_INFO:
+                        info = OPENAI_API_MODEL_INFO[size]
+                        is_downloaded = True
                     else:
                         is_downloaded = False
                         info = {"size_mb": 0}
 
-                    status = "✓" if is_downloaded else "↓"
+                    status = "☁" if engine == "openai_api" else ("✓" if is_downloaded else "↓")
                     star = " ★" if size == recommended_model else ""
-                    display_text = f"{size.capitalize()} ({_format_size(info.get('size_mb', 0))}) {status}{star}"
+                    if engine == "openai_api":
+                        display_text = f"{size} ({info.get('params', 'Remote API')}) {status}{star}"
+                    else:
+                        display_text = (
+                            f"{size.capitalize()} ({_format_size(info.get('size_mb', 0))}) {status}{star}"
+                        )
 
                     if is_downloaded:
                         downloaded_models.append(size)
@@ -1633,11 +1692,9 @@ class SettingsDialog(Gtk.Dialog):
 
     def _on_engine_changed(self, widget):
         """Handle changes in the selected engine."""
-        engine_text = self.engine_combo.get_active_text()
-        if not engine_text:
+        engine = self.engine_combo.get_active_id()
+        if not engine:
             return
-
-        engine = engine_text.lower()
 
         current_lang = self.language_combo.get_active_id()
         if current_lang:
@@ -1645,7 +1702,7 @@ class SettingsDialog(Gtk.Dialog):
                 current_lang == "auto" or not SUPPORTED_LANGUAGES.get(current_lang, {}).get("vosk")
             ):
                 self.language = "en-us"
-            elif engine in ["whisper", "whisper_cpp"] and not current_lang:
+            elif engine in ["whisper", "whisper_cpp", "openai_api"] and not current_lang:
                 self.language = "auto"
 
         self._populate_model_options()
@@ -1661,10 +1718,14 @@ class SettingsDialog(Gtk.Dialog):
         voice_commands_enabled = sr_config.get("voice_commands_enabled")
 
         if voice_commands_enabled is None:
-            engine_text = self.engine_combo.get_active_text()
-            engine = engine_text.lower() if engine_text else sr_config.get("engine", "whisper_cpp")
+            engine = self.engine_combo.get_active_id() or sr_config.get("engine", "whisper_cpp")
             auto_enabled = engine == "vosk"
             self.voice_commands_switch.set_active(auto_enabled)
+
+    def _on_openai_api_key_changed(self, widget):
+        """Handle changes to the OpenAI API key field."""
+        self._update_model_info()
+        self._auto_apply_settings()
 
     def _on_model_changed(self, widget):
         """Handle changes in the selected model."""
@@ -1702,11 +1763,9 @@ class SettingsDialog(Gtk.Dialog):
     def _populate_language_options(self):
         """Populate language dropdown with supported languages."""
         self.language_combo.remove_all()
-        engine = self.engine_combo.get_active_text()
+        engine = self.engine_combo.get_active_id()
         if not engine:
             return
-
-        engine = engine.lower()
 
         for lang_code, lang_info in SUPPORTED_LANGUAGES.items():
             display_text = lang_info["name"]
@@ -1717,7 +1776,7 @@ class SettingsDialog(Gtk.Dialog):
                     continue
                 is_downloaded = _is_vosk_model_downloaded("small", lang_code)
                 display_text += " ✓" if is_downloaded else " ↓"
-            elif engine in ["whisper", "whisper_cpp"]:
+            elif engine in ["whisper", "whisper_cpp", "openai_api"]:
                 # Both Whisper and whisper.cpp support auto-detect
                 if lang_code == "auto":
                     display_text += " ⚠"
@@ -1735,13 +1794,12 @@ class SettingsDialog(Gtk.Dialog):
         if not lang_code:
             return
 
-        engine = self.engine_combo.get_active_text()
+        engine = self.engine_combo.get_active_id()
         if not engine:
             return
 
         self._processing_language_change = True
         try:
-            engine = engine.lower()
             lang_info = SUPPORTED_LANGUAGES.get(lang_code, {})
 
             if lang_info.get("warning"):
@@ -1761,16 +1819,22 @@ class SettingsDialog(Gtk.Dialog):
 
     def _update_engine_specific_ui(self):
         """Show/hide UI elements specific to the selected engine."""
+        engine = self.engine_combo.get_active_id()
+        is_openai_api = engine == "openai_api"
+
+        if is_openai_api:
+            self.openai_api_key_row.show_all()
+        else:
+            self.openai_api_key_row.hide()
+
         self._update_model_info()
 
     def _update_model_info(self):
         """Update the model info card display."""
-        engine_text = self.engine_combo.get_active_text()
-        if not engine_text:
+        engine = self.engine_combo.get_active_id()
+        if not engine:
             self.model_info_card.hide()
             return
-
-        engine = engine_text.lower()
         model_id = self.model_combo.get_active_id()
         if not model_id:
             self.model_info_card.hide()
@@ -1805,6 +1869,14 @@ class SettingsDialog(Gtk.Dialog):
             is_downloaded = _is_vosk_model_downloaded(model_name, self.language)
             recommended, reason = _get_recommended_vosk_model()
             extra_info = f"Size: {_format_size(info['size_mb'])}"
+        elif engine == "openai_api":
+            if model_name not in OPENAI_API_MODEL_INFO:
+                self.model_info_card.hide()
+                return
+            info = OPENAI_API_MODEL_INFO[model_name]
+            is_downloaded = True
+            recommended, reason = ("gpt-4o-mini-transcribe", "lower latency")
+            extra_info = "Remote transcription via OpenAI API"
         else:
             self.model_info_card.hide()
             return
@@ -1813,7 +1885,12 @@ class SettingsDialog(Gtk.Dialog):
         self.model_info_title.set_markup(f"<b>{model_name.capitalize()}</b>: {info['desc']}")
 
         # Update subtitle with status
-        if is_downloaded:
+        if engine == "openai_api":
+            if self.openai_api_key_entry.get_text().strip():
+                status = "<span foreground='#26a269'>☁ Uses remote OpenAI transcription</span>"
+            else:
+                status = "<span foreground='#e01b24'>API key required</span>"
+        elif is_downloaded:
             status = "<span foreground='#26a269'>✓ Downloaded and ready</span>"
         else:
             status = f"<span foreground='#e5a50a'>↓ Will download ~{_format_size(info['size_mb'])}</span>"
@@ -1939,11 +2016,11 @@ class SettingsDialog(Gtk.Dialog):
 
     def get_selected_settings(self) -> dict:
         """Return the currently selected settings from the UI."""
-        engine_text = self.engine_combo.get_active_text()
+        engine = self.engine_combo.get_active_id()
         model_id = self.model_combo.get_active_id()
         language_id = self.language_combo.get_active_id()
 
-        engine = engine_text.lower() if engine_text else "vosk"
+        engine = engine if engine else "vosk"
         model_size = model_id.lower() if model_id else "small"
         language = language_id if language_id else "auto"
 
@@ -1954,6 +2031,7 @@ class SettingsDialog(Gtk.Dialog):
             "engine": engine,
             "model_size": model_size,
             "language": language,
+            "openai_api_key": self.openai_api_key_entry.get_text().strip(),
             "vad_sensitivity": vad,
             "silence_timeout": silence,
         }
@@ -2090,7 +2168,7 @@ For now, the engine has been reverted to VOSK."""
         dialog.run()
         dialog.destroy()
 
-        self.engine_combo.set_active_id("Vosk")
+        self.engine_combo.set_active_id("vosk")
         self._populate_model_options()
         self._update_engine_specific_ui()
 

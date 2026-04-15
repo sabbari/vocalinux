@@ -58,7 +58,7 @@ def parse_arguments():
     parser.add_argument(
         "--engine",
         type=str,
-        choices=["vosk", "whisper", "whisper_cpp"],
+        choices=["vosk", "whisper", "whisper_cpp", "openai_api"],
         help="Speech recognition engine to use (whisper_cpp recommended for best performance)",
     )
     parser.add_argument("--wayland", action="store_true", help="Force Wayland compatibility mode")
@@ -348,6 +348,7 @@ def main():
     vad_sensitivity = saved_settings.get("vad_sensitivity", 3)
     silence_timeout = saved_settings.get("silence_timeout", 2.0)
     voice_commands_enabled = saved_settings.get("voice_commands_enabled")  # None = auto
+    openai_api_key = saved_settings.get("openai_api_key", "")
     audio_device_index = audio_settings.get("device_index", None)
 
     logger.info(f"Final settings: engine={engine}, language={language}, model={model_size}")
@@ -366,6 +367,7 @@ def main():
             vad_sensitivity=vad_sensitivity,
             silence_timeout=silence_timeout,
             voice_commands_enabled=voice_commands_enabled,
+            openai_api_key=openai_api_key,
             audio_device_index=audio_device_index,
         )
 

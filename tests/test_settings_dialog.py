@@ -159,6 +159,25 @@ class TestSettingsDialog(unittest.TestCase):
         mock_config_manager.save_settings.assert_called_once()
         mock_speech_engine.reconfigure.assert_called_once()
 
+    def test_apply_settings_openai_api(self):
+        """Test applying OpenAI API settings passes the API key through."""
+        settings = {
+            "engine": "openai_api",
+            "language": "auto",
+            "model_size": "gpt-4o-mini-transcribe",
+            "openai_api_key": "sk-test",
+            "vad_sensitivity": 3,
+            "silence_timeout": 2.0,
+        }
+
+        mock_speech_engine.reconfigure.side_effect = None
+
+        result = apply_settings_internal(self.dialog, settings)
+
+        self.assertTrue(result)
+        mock_config_manager.update_speech_recognition_settings.assert_called_once_with(settings)
+        mock_speech_engine.reconfigure.assert_called_once_with(**settings)
+
 
 class TestSettingsDialogCSS(unittest.TestCase):
     """Test cases for SettingsDialog CSS styling."""

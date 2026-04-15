@@ -31,9 +31,14 @@ def _make_manager(engine="whisper_cpp", **kw):
     with patch.object(SpeechRecognitionManager, "_init_vosk"):
         with patch.object(SpeechRecognitionManager, "_init_whisper"):
             with patch.object(SpeechRecognitionManager, "_init_whispercpp"):
-                return SpeechRecognitionManager(
-                    engine=engine, model_size="small", language="en-us", defer_download=True, **kw
-                )
+                with patch.object(SpeechRecognitionManager, "_init_openai_api"):
+                    return SpeechRecognitionManager(
+                        engine=engine,
+                        model_size="small",
+                        language="en-us",
+                        defer_download=True,
+                        **kw,
+                    )
 
 
 class TestSpeechRecognitionManagerInit:
@@ -55,6 +60,11 @@ class TestSpeechRecognitionManagerInit:
         """Test manager initialization with whisper engine."""
         manager = _make_manager(engine="whisper")
         assert manager.engine == "whisper"
+
+    def test_manager_init_openai_api_engine(self):
+        """Test manager initialization with openai_api engine."""
+        manager = _make_manager(engine="openai_api")
+        assert manager.engine == "openai_api"
 
     def test_manager_init_with_audio_device_index(self):
         """Test manager initialization with audio device index."""

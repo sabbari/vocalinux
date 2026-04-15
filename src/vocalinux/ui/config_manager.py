@@ -25,6 +25,8 @@ DEFAULT_CONFIG = {
         "vosk_model_size": "small",  # Default model for VOSK engine
         "whisper_model_size": "tiny",  # Default model for Whisper engine
         "whisper_cpp_model_size": "tiny",  # Default model for whisper.cpp engine
+        "openai_api_model_size": "gpt-4o-mini-transcribe",  # Default model for remote OpenAI API
+        "openai_api_key": "",  # Stored API key for remote OpenAI transcription
         "vad_sensitivity": 3,  # Voice Activity Detection sensitivity (1-5)
         "silence_timeout": 2.0,  # Seconds of silence before stopping
         "voice_commands_enabled": None,  # None = auto (enabled for VOSK, disabled for Whisper)
@@ -278,7 +280,7 @@ class ConfigManager:
         """Get the saved model size for a specific engine.
 
         Args:
-            engine: The engine name ("vosk", "whisper", or "whisper_cpp")
+            engine: The engine name ("vosk", "whisper", "whisper_cpp", or "openai_api")
 
         Returns:
             The model size for the engine, or the default if not found
@@ -291,6 +293,9 @@ class ConfigManager:
             return sr_config[engine_key]
 
         # Fall back to generic model_size for backward compatibility
+        if engine == "openai_api":
+            return sr_config.get("model_size", "gpt-4o-mini-transcribe")
+
         return sr_config.get("model_size", "small" if engine == "vosk" else "tiny")
 
     def set_model_size_for_engine(self, engine: str, model_size: str):

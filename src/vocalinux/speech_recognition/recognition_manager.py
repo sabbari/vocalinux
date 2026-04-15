@@ -2,10 +2,11 @@
 Speech recognition manager module for Vocalinux.
 
 This module provides a unified interface to different speech recognition engines,
-currently supporting VOSK, Whisper, and whisper.cpp.
+currently supporting VOSK, Whisper, whisper.cpp, and remote OpenAI API transcription.
 """
 
 import ctypes
+import io
 import json
 import logging
 import os
@@ -13,6 +14,7 @@ import queue
 import sys
 import threading
 import time
+import wave
 from typing import Callable, Optional
 
 from ..common_types import RecognitionState
@@ -504,7 +506,7 @@ class SpeechRecognitionManager:
     Manager class for speech recognition engines.
 
     This class provides a unified interface for working with different
-    speech recognition engines (VOSK and Whisper).
+    speech recognition engines.
     """
 
     def __init__(
@@ -519,7 +521,7 @@ class SpeechRecognitionManager:
         Initialize the speech recognition manager.
 
         Args:
-            engine: The speech recognition engine to use ("vosk" or "whisper")
+            engine: The speech recognition engine to use.
             model_size: The size of the model to use ("small", "medium", "large")
             defer_download: If True, don't download missing models at startup (default: True)
             audio_device_index: Optional audio input device index (None for default)
@@ -527,6 +529,7 @@ class SpeechRecognitionManager:
         self.engine = engine
         self.model_size = model_size
         self.language = language
+        self.openai_api_key = kwargs.get("openai_api_key", "")
         self.state = RecognitionState.IDLE
         self.audio_thread = None
         self.recognition_thread = None
@@ -591,6 +594,8 @@ class SpeechRecognitionManager:
             self._init_whisper()
         elif engine == "whisper_cpp":
             self._init_whispercpp()
+        elif engine == "openai_api":
+            self._init_openai_api()
         else:
             raise ValueError(f"Unsupported speech recognition engine: {engine}")
 
@@ -831,6 +836,97 @@ class SpeechRecognitionManager:
             logger.error(f"Failed to initialize whisper.cpp engine: {e}", exc_info=True)
             self.state = RecognitionState.ERROR
             raise
+
+    def _init_openai_api(self):
+        """Initialize remote OpenAI API transcription settings."""
+        valid_models = [
+            "gpt-4o-mini-transcribe",
+            "gpt-4o-transcribe",
+            "whisper-1",
+        ]
+        if self.model_size not in valid_models:
+            logger.warning(
+                f"Model size '{self.model_size}' not valid for OpenAI API. "
+                f"Valid options: {valid_models}. Using 'gpt-4o-mini-transcribe' instead."
+            )
+            self.model_size = "gpt-4o-mini-transcribe"
+
+        self.model = None
+        self.recognizer = None
+        self._model_initialized = bool(self.openai_api_key)
+
+        if self._model_initialized:
+            logger.info("OpenAI API engine initialized successfully.")
+        else:
+            logger.warning("OpenAI API key not configured. Transcription will fail until it is set.")
+
+    def _get_openai_language(self) -> Optional[str]:
+        """Map Vocalinux language values to OpenAI transcription language codes."""
+        if self.language == "auto":
+            return None
+
+        language_aliases = {
+            "en-us": "en",
+            "en-in": "en",
+        }
+        return language_aliases.get(self.language, self.language)
+
+    def _build_wav_buffer(self, audio_buffer: list[bytes]) -> io.BytesIO:
+        """Convert PCM audio chunks into an in-memory WAV file."""
+        wav_buffer = io.BytesIO()
+        with wave.open(wav_buffer, "wb") as wav_file:
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(16000)
+            wav_file.writeframes(b"".join(audio_buffer))
+        wav_buffer.seek(0)
+        return wav_buffer
+
+    def _transcribe_with_openai_api(self, audio_buffer: list[bytes]) -> str:
+        """Transcribe audio buffer using the remote OpenAI Audio API."""
+        if not audio_buffer:
+            return ""
+
+        if not self.openai_api_key:
+            logger.error("OpenAI API key not configured for remote transcription")
+            return ""
+
+        try:
+            import requests
+
+            wav_buffer = self._build_wav_buffer(audio_buffer)
+            files = {"file": ("segment.wav", wav_buffer, "audio/wav")}
+            data = {
+                "model": self.model_size,
+                "response_format": "json",
+            }
+            language = self._get_openai_language()
+            if language:
+                data["language"] = language
+
+            response = requests.post(
+                "https://api.openai.com/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {self.openai_api_key}"},
+                data=data,
+                files=files,
+                timeout=60,
+            )
+            response.raise_for_status()
+
+            result = response.json()
+            text = result.get("text", "").strip()
+            if text:
+                logger.info(f"OpenAI API transcribed: '{text}'")
+            else:
+                logger.debug("OpenAI API returned empty transcription")
+            return text
+
+        except ImportError:
+            logger.error("Requests is not installed. Please install it with 'pip install requests'")
+            return ""
+        except Exception as e:
+            logger.error(f"Error in OpenAI API transcription: {e}", exc_info=True)
+            return ""
 
     def _load_whispercpp_model(self, model_path: str):
         """Load the whisper.cpp model file and configure the compute backend.
@@ -1514,6 +1610,8 @@ class SpeechRecognitionManager:
     @property
     def model_ready(self) -> bool:
         """Check if the model is initialized and ready for recognition."""
+        if self.engine == "openai_api":
+            return self._model_initialized
         return self._model_initialized and self.model is not None
 
     def start_recognition(self, mode: str = "toggle"):
@@ -1898,6 +1996,9 @@ class SpeechRecognitionManager:
         elif self.engine == "whisper_cpp":
             text = self._transcribe_with_whispercpp(audio_buffer)
 
+        elif self.engine == "openai_api":
+            text = self._transcribe_with_openai_api(audio_buffer)
+
         else:
             logger.error(f"Unknown engine: {self.engine}")
             return
@@ -2094,6 +2195,13 @@ class SpeechRecognitionManager:
         if "voice_commands_enabled" in kwargs:
             self._voice_commands_preference = kwargs.get("voice_commands_enabled")
 
+        if "openai_api_key" in kwargs:
+            new_openai_api_key = kwargs.get("openai_api_key", "")
+            if new_openai_api_key != self.openai_api_key:
+                self.openai_api_key = new_openai_api_key
+                if self.engine == "openai_api":
+                    restart_needed = True
+
         self._voice_commands_enabled = self._resolve_voice_commands_enabled()
 
         if restart_needed:
@@ -2124,6 +2232,8 @@ class SpeechRecognitionManager:
                         self._init_whisper()
                     elif self.engine == "whisper_cpp":
                         self._init_whispercpp()
+                    elif self.engine == "openai_api":
+                        self._init_openai_api()
                     else:
                         raise ValueError(f"Unsupported engine during reconfigure: {self.engine}")
                     logger.info("Speech engine re-initialized successfully.")
@@ -2252,6 +2362,8 @@ class SpeechRecognitionManager:
                     self._init_whisper()
                 elif self.engine == "whisper_cpp":
                     self._init_whispercpp()
+                elif self.engine == "openai_api":
+                    self._init_openai_api()
                 else:
                     logger.error("Cannot reinitialize: unknown engine '%s'", self.engine)
                     return

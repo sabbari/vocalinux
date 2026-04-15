@@ -54,9 +54,14 @@ def _make_manager(engine="whisper_cpp", **kw):
     with patch.object(SpeechRecognitionManager, "_init_vosk"):
         with patch.object(SpeechRecognitionManager, "_init_whisper"):
             with patch.object(SpeechRecognitionManager, "_init_whispercpp"):
-                mgr = SpeechRecognitionManager(
-                    engine=engine, model_size="small", language="en-us", defer_download=True, **kw
-                )
+                with patch.object(SpeechRecognitionManager, "_init_openai_api"):
+                    mgr = SpeechRecognitionManager(
+                        engine=engine,
+                        model_size="small",
+                        language="en-us",
+                        defer_download=True,
+                        **kw,
+                    )
     return mgr
 
 
@@ -388,6 +393,44 @@ class TestTranscribeWhisper(unittest.TestCase):
         mock_np.float32 = "float32"
         with patch.dict("sys.modules", {"numpy": mock_np, "torch": MagicMock()}):
             result = mgr._transcribe_with_whisper([b"\x00\x00" * 512])
+        self.assertEqual(result, "")
+
+
+class TestTranscribeOpenAIAPI(unittest.TestCase):
+    def test_transcribe_success(self):
+        mgr = _make_manager(engine="openai_api", openai_api_key="test-key")
+
+        response = MagicMock()
+        response.json.return_value = {"text": "hello world"}
+        response.raise_for_status.return_value = None
+
+        requests_mock = MagicMock()
+        requests_mock.post.return_value = response
+
+        with patch.dict("sys.modules", {"requests": requests_mock}):
+            result = mgr._transcribe_with_openai_api([b"\x00\x00" * 512])
+
+        self.assertEqual(result, "hello world")
+        requests_mock.post.assert_called_once()
+
+    def test_transcribe_without_api_key(self):
+        mgr = _make_manager(engine="openai_api", openai_api_key="")
+
+        result = mgr._transcribe_with_openai_api([b"\x00\x00" * 512])
+
+        self.assertEqual(result, "")
+
+    def test_transcribe_http_error(self):
+        mgr = _make_manager(engine="openai_api", openai_api_key="test-key")
+
+        response = MagicMock()
+        response.raise_for_status.side_effect = RuntimeError("request failed")
+        requests_mock = MagicMock()
+        requests_mock.post.return_value = response
+
+        with patch.dict("sys.modules", {"requests": requests_mock}):
+            result = mgr._transcribe_with_openai_api([b"\x00\x00" * 512])
+
         self.assertEqual(result, "")
 
 

@@ -69,6 +69,49 @@ It uses OpenAI's audio transcription API instead of a downloaded local speech mo
 
 15. Hardened `tests/test_config_manager.py` so it remains stable when other tests patch directory-creation functions.
 
+16. Added a configurable text injection backend setting.
+    File: `src/vocalinux/ui/config_manager.py`
+
+17. Wired the saved backend into app startup so `TextInjector` is initialized with the configured preference.
+    File: `src/vocalinux/main.py`
+
+18. Extended `TextInjector` to support explicit backend selection for:
+    - `auto`
+    - `ibus`
+    - `xdotool`
+    - `wtype`
+    - `ydotool`
+    File: `src/vocalinux/text_injection/text_injector.py`
+
+19. Preserved the old automatic behavior only for `auto`.
+    In that mode the app still prefers IBus first, then falls back to session-appropriate tools.
+
+20. Added strict compatibility checks for explicitly selected backends.
+    Examples:
+    - selecting `wtype` on X11 now fails clearly
+    - selecting `ydotool` on X11 now fails clearly
+    - selecting `xdotool` on pure Wayland now fails clearly
+    - selecting `ibus` without an active/running IBus setup now fails clearly
+
+21. Added a new `Text Injection Backend` combo box to the GTK settings dialog.
+    File: `src/vocalinux/ui/settings_dialog.py`
+
+22. Exposed all existing backend choices already implemented in code instead of only a subset.
+    The GUI now shows:
+    - `Auto`
+    - `IBus`
+    - `xdotool`
+    - `wtype`
+    - `ydotool`
+
+23. Fixed the first implementation bug where backend changes in Settings were only saved to config and not applied to the already running app.
+
+24. Added a live backend reload path from the settings dialog through the tray layer.
+    Changing the backend now rebuilds the active `TextInjector` instance immediately instead of waiting for the next app launch.
+    File: `src/vocalinux/ui/tray_indicator.py`
+
+25. Updated focused tests for config defaults, injector backend selection, startup wiring, settings UI, and live backend reload hooks.
+
 ## Current Config Values
 
 The active user config is stored in:
@@ -88,6 +131,10 @@ The OpenAI-backed setup uses values like:
     "openai_api_model_size": "gpt-4o-mini-transcribe",
     "openai_api_key": "<your-api-key>",
     "stop_sound_guard_ms": 200
+  },
+  "text_injection": {
+    "backend": "xdotool",
+    "copy_to_clipboard": false
   }
 }
 ```
@@ -124,6 +171,8 @@ Additional packages installed into the venv for local execution and testing incl
 - The OpenAI engine does not use a local downloaded model.
 - One extra fix was required so the app does not block recognition startup behind the old local-model readiness check.
 - The stop path now trims only a small configurable audio tail instead of removing about one second of speech audio.
+- Text injection backend choice is now configurable and can be switched live from Settings.
+- Explicit backend choices are validated against the current session type instead of silently falling back.
 
 ## Test Verification
 
@@ -131,6 +180,7 @@ Focused tests were run with:
 
 ```bash
 PYTHONPATH=src .venv/bin/pytest \
+  tests/test_text_injector_ext.py \
   tests/test_recognition_manager_advanced.py \
   tests/test_recognition_manager_download_buffer.py \
   tests/test_recognition_manager_device_config.py \
@@ -143,7 +193,7 @@ PYTHONPATH=src .venv/bin/pytest \
 Result:
 
 ```text
-248 passed, 1 warning
+330 passed, 1 warning
 ```
 
 ## Shell Helper
